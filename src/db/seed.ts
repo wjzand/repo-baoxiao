@@ -3,6 +3,7 @@ import { db } from './index';
 import type {
   User,
   Department,
+  Project,
   ExpenseCategory,
   ExpenseReport,
   ExpenseItem,
@@ -56,6 +57,14 @@ const departments: Department[] = [
     createdAt: now.subtract(1, 'year').toISOString(),
     updatedAt: now.subtract(1, 'year').toISOString(),
   },
+];
+
+const projects: Project[] = [
+  { id: 'proj-001', name: 'ERP系统升级', code: 'ERP-2024', departmentId: 'dept-003', status: 'active', startDate: '2024-01-01', endDate: '2024-12-31', description: '企业资源规划系统全面升级', createdAt: now.toISOString(), updatedAt: now.toISOString() },
+  { id: 'proj-002', name: '春季营销活动', code: 'MKT-SPRING', departmentId: 'dept-002', status: 'active', startDate: '2024-03-01', endDate: '2024-05-31', description: '2024年春季促销推广活动', createdAt: now.toISOString(), updatedAt: now.toISOString() },
+  { id: 'proj-003', name: '新产品研发', code: 'RND-NEW', departmentId: 'dept-004', status: 'active', startDate: '2024-02-01', endDate: '2024-10-31', description: '新一代智能产品研发项目', createdAt: now.toISOString(), updatedAt: now.toISOString() },
+  { id: 'proj-004', name: '员工培训计划', code: 'HR-TRAIN', departmentId: 'dept-001', status: 'active', startDate: '2024-01-01', endDate: '2024-12-31', description: '年度员工技能提升培训', createdAt: now.toISOString(), updatedAt: now.toISOString() },
+  { id: 'proj-005', name: '办公区域改造', code: 'ADMIN-OFFICE', departmentId: 'dept-001', status: 'completed', startDate: '2023-09-01', endDate: '2024-02-28', description: '总部办公区装修改造', createdAt: now.toISOString(), updatedAt: now.toISOString() },
 ];
 
 const users: User[] = [
@@ -668,6 +677,7 @@ export const seedDatabase = async (): Promise<void> => {
   await db.transaction('rw', [
     db.users,
     db.departments,
+    db.projects,
     db.expenseCategories,
     db.expenseReports,
     db.expenseItems,
@@ -681,19 +691,20 @@ export const seedDatabase = async (): Promise<void> => {
     db.budgetDrafts,
     db.budgetConsumptionDetails,
   ], async () => {
-    await db.departments.bulkAdd(departments);
-    await db.users.bulkAdd(users);
-    await db.expenseCategories.bulkAdd(expenseCategories);
-    await db.expenseReports.bulkAdd(expenseReports);
-    await db.expenseItems.bulkAdd(expenseItems);
-    await db.approvalRecords.bulkAdd(approvalRecords);
-    await db.budgets.bulkAdd(budgets);
-    await db.notifications.bulkAdd(notifications);
-    await db.approvalRules.bulkAdd(approvalRules);
-    await db.systemConfig.add(systemConfig);
-    await db.budgetTransferRequests.bulkAdd(budgetTransferRequests);
-    await db.budgetVarianceAnalyses.bulkAdd(budgetVarianceAnalyses);
-    await db.budgetDrafts.bulkAdd(budgetDrafts);
+    await db.departments.bulkPut(departments);
+    await db.projects.bulkPut(projects);
+    await db.users.bulkPut(users);
+    await db.expenseCategories.bulkPut(expenseCategories);
+    await db.expenseReports.bulkPut(expenseReports);
+    await db.expenseItems.bulkPut(expenseItems);
+    await db.approvalRecords.bulkPut(approvalRecords);
+    await db.budgets.bulkPut(budgets);
+    await db.notifications.bulkPut(notifications);
+    await db.approvalRules.bulkPut(approvalRules);
+    await db.systemConfig.put(systemConfig);
+    await db.budgetTransferRequests.bulkPut(budgetTransferRequests);
+    await db.budgetVarianceAnalyses.bulkPut(budgetVarianceAnalyses);
+    await db.budgetDrafts.bulkPut(budgetDrafts);
   });
 };
 

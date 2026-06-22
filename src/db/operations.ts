@@ -10,12 +10,14 @@ import type {
   ExpenseReportWithDetails,
   BudgetWithDepartment,
   Department,
+  Project,
   ExpenseCategory,
   SystemConfig,
   ApprovalRule,
   BudgetTransferRequest,
   BudgetVarianceAnalysis,
   BudgetDraft,
+  BudgetDimensionType,
 } from '../types';
 import { generateId } from '../utils/format';
 import { getApprovalChain } from '../utils/auth';
@@ -42,6 +44,47 @@ export const getAllUsers = async (): Promise<User[]> => {
 
 export const getDepartments = async (): Promise<Department[]> => {
   return db.departments.orderBy('name').toArray();
+};
+
+export const getProjects = async (filters?: { status?: string; departmentId?: string }): Promise<Project[]> => {
+  let query = db.projects.orderBy('name');
+  if (filters?.status) {
+    query = db.projects.where('status').equals(filters.status) as any;
+  }
+  if (filters?.departmentId) {
+    query = db.projects.where('departmentId').equals(filters.departmentId) as any;
+  }
+  return await query.toArray();
+};
+
+export const getBudgetBalance = async (
+  dimensionType: BudgetDimensionType,
+  dimensionId: string,
+  year?: number
+): Promise<{ totalAmount: number; usedAmount: number; remainingAmount: number }> => {
+  const currentYear = year || new Date().getFullYear();
+  
+  if (dimensionType === 'department') {
+    const budget = await db.budgets
+      .where({ departmentId: dimensionId, year: currentYear })
+      .first();
+    if (budget) {
+      return {
+        totalAmount: budget.totalAmount,
+        usedAmount: budget.usedAmount,
+        remainingAmount: budget.totalAmount - budget.usedAmount - budget.reservedAmount,
+      };
+    }
+  }
+  
+  const baseAmount = dimensionId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0) * 100;
+  const mockTotal = 50000 + (baseAmount % 200000);
+  const mockUsed = Math.floor(mockTotal * (0.3 + Math.random() * 0.5));
+  return {
+    totalAmount: mockTotal,
+    usedAmount: mockUsed,
+    remainingAmount: mockTotal - mockUsed,
+  };
 };
 
 export const getExpenseCategories = async (): Promise<ExpenseCategory[]> => {

@@ -2,6 +2,7 @@ import Dexie, { Table } from 'dexie';
 import type {
   User,
   Department,
+  Project,
   ExpenseCategory,
   ExpenseReport,
   ExpenseItem,
@@ -21,6 +22,7 @@ import type {
 export class AppDB extends Dexie {
   users!: Table<User, string>;
   departments!: Table<Department, string>;
+  projects!: Table<Project, string>;
   expenseCategories!: Table<ExpenseCategory, string>;
   expenseReports!: Table<ExpenseReport, string>;
   expenseItems!: Table<ExpenseItem, string>;
@@ -41,6 +43,7 @@ export class AppDB extends Dexie {
     this.version(2).stores({
       users: 'id, email, role, departmentId, status',
       departments: 'id, name, parentId, status',
+      projects: 'id, departmentId, status, code, name',
       expenseCategories: 'id, code, parentId, status',
       expenseReports: 'id, reportNo, applicantId, departmentId, categoryId, status, currentApprovalNode, createdAt, submittedAt',
       expenseItems: 'id, reportId, categoryId',

@@ -250,16 +250,21 @@ const BudgetVariance: React.FC = () => {
 
   const handleAdoptSuggestion = (suggestion: NonNullable<BudgetVarianceAnalysis['suggestions']>[number]) => {
     if (!suggestion?.suggestedAction) {
-      message.warning('该方案无具体操作建议');
+      message.warning('该方案没有可直接采纳的操作');
       return;
     }
     const { transferFrom, transferTo, amount } = suggestion.suggestedAction;
-    const params = new URLSearchParams();
-    if (transferFrom?.dimensionType) params.set('fromType', transferFrom.dimensionType);
-    if (transferFrom?.dimensionId) params.set('fromId', transferFrom.dimensionId);
-    if (transferTo?.dimensionType) params.set('toType', transferTo.dimensionType);
-    if (transferTo?.dimensionId) params.set('toId', transferTo.dimensionId);
-    if (amount) params.set('amount', String(amount));
+    const transferType = transferFrom?.dimensionType === 'department' ? 'department' : transferFrom?.dimensionType === 'category' ? 'category' : 'department';
+    const params = new URLSearchParams({
+      prefill: 'true',
+      transferType: transferType,
+      fromType: transferFrom?.dimensionType || '',
+      fromId: transferFrom?.dimensionId || '',
+      toType: transferTo?.dimensionType || '',
+      toId: transferTo?.dimensionId || '',
+      amount: amount?.toString() || '',
+      reason: `${suggestion.type === 'balance' ? '预算平衡调剂' : suggestion.type === 'cut' ? '削减开支调剂' : '预算追加'} - ${selectedAnalysis?.dimensionName || ''}`,
+    });
     navigate(`${ROUTER_PATHS.BUDGET_TRANSFER}?${params.toString()}`);
   };
 

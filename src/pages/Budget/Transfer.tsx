@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import {
   Card,
   Button,
@@ -40,12 +41,16 @@ import {
   createBudgetTransferRequest,
   updateBudgetTransferRequest,
   submitBudgetTransferRequest,
+  approveBudgetTransferRequest,
+  rejectBudgetTransferRequest,
+  executeBudgetTransfer,
   getDepartments,
   getExpenseCategories,
+  getProjects,
+  getBudgetBalance,
 } from '../../db/operations';
 import {
   formatCurrency,
-  generateId,
 } from '../../utils/format';
 import { formatDateTime } from '../../utils/date';
 import {
@@ -61,12 +66,13 @@ import type {
   BudgetDimensionType,
   Department,
   ExpenseCategory,
+  Project,
 } from '../../types';
 
 const { Option } = Select;
 const { TextArea } = Input;
 
-type TransferTypeKey = 'department' | 'category' | 'quarter_advance';
+type TransferTypeKey = 'department' | 'category' | 'project' | 'quarter_advance';
 
 interface TransferFormValues {
   transferType: TransferTypeKey;
@@ -93,10 +99,14 @@ const STEP_ITEMS = [
 
 const BudgetTransfer: React.FC = () => {
   const { user } = useAuthStore();
+  const location = useLocation();
+  const navigate = useNavigate();
   const [loading, setLoading] = useState(false);
   const [requests, setRequests] = useState<BudgetTransferRequest[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [fromBalance, setFromBalance] = useState<number>(0);
 
   const [statusFilter, setStatusFilter] = useState<string>('');
   const [typeFilter, setTypeFilter] = useState<string>('');
@@ -115,17 +125,44 @@ const BudgetTransfer: React.FC = () => {
     loadBaseData();
   }, []);
 
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    if (params.get('prefill') === 'true') {
+      const transferType = (params.get('transferType') as TransferTypeKey) || 'department';
+      const fromDimensionId = params.get('fromId') || '';
+      const toDimensionId = params.get('toId') || '';
+      const fromAmount = parseFloat(params.get('amount') || '0');
+      const reason = params.get('reason') || '';
+
+      if (departments.length > 0 || categories.length > 0 || projects.length > 0) {
+        createForm.setFieldsValue({
+          transferType,
+          fromDimensionId,
+          toDimensionId,
+          fromAmount,
+          reason,
+        });
+        setCreateModalVisible(true);
+        setCurrentStep(2);
+
+        navigate('/budget/transfer', { replace: true });
+      }
+    }
+  }, [location.search, departments.length, categories.length, projects.length, createForm, navigate]);
+
   const loadBaseData = async () => {
     setLoading(true);
     try {
-      const [reqs, depts, cats] = await Promise.all([
+      const [reqs, depts, cats, projs] = await Promise.all([
         getBudgetTransferRequests(),
         getDepartments(),
         getExpenseCategories(),
+        getProjects({ status: 'active' }),
       ]);
       setRequests(reqs);
       setDepartments(depts);
       setCategories(cats);
+      setProjects(projs);
     } catch (error) {
       console.error('Failed to load data:', error);
       message.error('加载数据失败');
@@ -134,6 +171,7 @@ const BudgetTransfer: React.FC = () => {
     }
   };
 
+  // 保留此函数以保持代码完整性，主要使用 loadBaseData 刷新所有数据
   const loadRequests = async () => {
     try {
       const reqs = await getBudgetTransferRequests();
@@ -202,7 +240,15 @@ const BudgetTransfer: React.FC = () => {
           return;
         }
       } else if (currentStep === 2) {
-        await createForm.validateFields(['fromAmount', 'reason']);
+        const values = await createForm.validateFields(['fromAmount', 'reason']);
+        if (values.fromAmount > fromBalance) {
+          message.error(`调出余额不足！可用余额：${formatCurrency(fromBalance)}`);
+          return;
+        }
+        if (values.fromAmount <= 0) {
+          message.error('调剂金额必须大于0');
+          return;
+        }
       }
       setCurrentStep(currentStep + 1);
     } catch {
@@ -214,11 +260,45 @@ const BudgetTransfer: React.FC = () => {
     setCurrentStep(currentStep - 1);
   };
 
+  const getAvailableBalance = async (
+    type: BudgetTransferType,
+    dimensionId?: string
+  ): Promise<number> => {
+    if (!dimensionId) return 0;
+    try {
+      let dimType: BudgetDimensionType = 'department';
+      if (type === 'department') dimType = 'department';
+      else if (type === 'category') dimType = 'category';
+      else if (type === 'project') dimType = 'project';
+      else if (type === 'quarter_advance') dimType = 'quarter';
+      
+      const balance = await getBudgetBalance(dimType, dimensionId);
+      return balance.remainingAmount;
+    } catch (error) {
+      console.error('Get balance error:', error);
+      return 0;
+    }
+  };
+
   const handleSubmit = async () => {
     if (!user) return;
+    
+    const values = await createForm.validateFields();
+    const availableBalance = await getAvailableBalance(
+      values.transferType as BudgetTransferType,
+      values.fromDimensionId
+    );
+    if (values.fromAmount > availableBalance) {
+      message.error(`调出余额不足！可用余额：${formatCurrency(availableBalance)}`);
+      return;
+    }
+    if (values.fromAmount <= 0) {
+      message.error('调剂金额必须大于0');
+      return;
+    }
+    
     setSubmitLoading(true);
     try {
-      const values = await createForm.validateFields();
       const transferType = values.transferType as BudgetTransferType;
 
       let fromDimensionType: BudgetDimensionType = 'department';
@@ -236,6 +316,11 @@ const BudgetTransfer: React.FC = () => {
         toDimensionType = 'category';
         fromDimensionName = categories.find(c => c.id === values.fromDimensionId)?.name || '';
         toDimensionName = categories.find(c => c.id === values.toDimensionId)?.name || '';
+      } else if (transferType === 'project') {
+        fromDimensionType = 'project';
+        toDimensionType = 'project';
+        fromDimensionName = projects.find(p => p.id === values.fromDimensionId)?.name || '';
+        toDimensionName = projects.find(p => p.id === values.toDimensionId)?.name || '';
       } else if (transferType === 'quarter_advance') {
         fromDimensionType = 'quarter';
         toDimensionType = 'quarter';
@@ -272,7 +357,7 @@ const BudgetTransfer: React.FC = () => {
       setCurrentStep(0);
       setEditMode(false);
       setEditingId('');
-      await loadRequests();
+      await loadBaseData();
     } catch (error) {
       console.error('Submit error:', error);
       message.error('操作失败');
@@ -286,7 +371,7 @@ const BudgetTransfer: React.FC = () => {
     try {
       await submitBudgetTransferRequest(record.id, user.id);
       message.success('已提交审批');
-      await loadRequests();
+      await loadBaseData();
     } catch (error) {
       console.error('Submit approval error:', error);
       message.error('提交失败');
@@ -305,10 +390,44 @@ const BudgetTransfer: React.FC = () => {
         try {
           await updateBudgetTransferRequest(record.id, { status: 'revoked' as const }, user.id);
           message.success('申请已撤销');
-          await loadRequests();
+          await loadBaseData();
         } catch (error) {
           console.error('Revoke error:', error);
           message.error('撤销失败');
+        }
+      },
+    });
+  };
+
+  const handleApprove = async (record: BudgetTransferRequest) => {
+    if (!user) return;
+    try {
+      await approveBudgetTransferRequest(record.id, user.id, '财务审核', '同意');
+      await executeBudgetTransfer(record.id);
+      message.success('审批通过，预算已调剂');
+      await loadBaseData();
+    } catch (error) {
+      console.error('Approve error:', error);
+      message.error('审批失败');
+    }
+  };
+
+  const handleReject = async (record: BudgetTransferRequest) => {
+    if (!user) return;
+    Modal.confirm({
+      title: '驳回申请',
+      content: '请输入驳回原因：',
+      okText: '确认驳回',
+      okButtonProps: { danger: true },
+      cancelText: '取消',
+      onOk: async () => {
+        try {
+          await rejectBudgetTransferRequest(record.id, user.id, '财务审核', '驳回申请');
+          message.success('已驳回');
+          await loadBaseData();
+        } catch (error) {
+          console.error('Reject error:', error);
+          message.error('操作失败');
         }
       },
     });
@@ -321,18 +440,27 @@ const BudgetTransfer: React.FC = () => {
     if (type === 'category') {
       return categories.find(c => c.id === id)?.name || id;
     }
+    if (type === 'project') {
+      return projects.find(p => p.id === id)?.name || id;
+    }
     return id;
-  };
-
-  const mockAvailableBalance = (type: BudgetTransferType, dimensionId?: string): number => {
-    if (!dimensionId) return 0;
-    const hash = dimensionId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
-    return Math.floor(50000 + (hash % 150000));
   };
 
   const formTransferType = Form.useWatch('transferType', createForm);
   const formFromDimensionId = Form.useWatch('fromDimensionId', createForm);
   const formToDimensionId = Form.useWatch('toDimensionId', createForm);
+
+  useEffect(() => {
+    const updateBalance = async () => {
+      if (formTransferType && formFromDimensionId) {
+        const balance = await getAvailableBalance(formTransferType as BudgetTransferType, formFromDimensionId);
+        setFromBalance(balance);
+      } else {
+        setFromBalance(0);
+      }
+    };
+    updateBalance();
+  }, [formTransferType, formFromDimensionId]);
 
   const columns: ColumnsType<BudgetTransferRequest> = [
     {
@@ -412,7 +540,7 @@ const BudgetTransfer: React.FC = () => {
     {
       title: '操作',
       key: 'actions',
-      width: 220,
+      width: 280,
       fixed: 'right',
       render: (_, record) => (
         <Space size={4} wrap>
@@ -446,6 +574,31 @@ const BudgetTransfer: React.FC = () => {
                   onClick={() => handleSubmitApproval(record)}
                 >
                   提交
+                </Button>
+              </Tooltip>
+            </>
+          )}
+          {['submitted', 'approving'].includes(record.status) && user?.role === 'finance' && (
+            <>
+              <Tooltip title="审批通过">
+                <Button
+                  type="text"
+                  size="small"
+                  icon={<Check className="w-4 h-4 text-green-600" />}
+                  onClick={() => handleApprove(record)}
+                >
+                  通过
+                </Button>
+              </Tooltip>
+              <Tooltip title="驳回申请">
+                <Button
+                  type="text"
+                  size="small"
+                  danger
+                  icon={<X className="w-4 h-4" />}
+                  onClick={() => handleReject(record)}
+                >
+                  驳回
                 </Button>
               </Tooltip>
             </>
@@ -484,6 +637,7 @@ const BudgetTransfer: React.FC = () => {
                 options={[
                   { value: 'department', label: '部门间调剂' },
                   { value: 'category', label: '类别间调剂' },
+                  { value: 'project', label: '项目间调剂' },
                   { value: 'quarter_advance', label: '季度预借' },
                 ]}
               />
@@ -505,6 +659,15 @@ const BudgetTransfer: React.FC = () => {
                 <div>
                   <h4 className="font-medium text-gray-800">类别间调剂</h4>
                   <p className="text-sm text-gray-500">在同一部门内不同费用类别之间调剂预算，优化科目配置</p>
+                </div>
+              </div>
+              <div className="flex items-start gap-3">
+                <div className="w-10 h-10 bg-emerald-100 rounded-xl flex items-center justify-center flex-shrink-0">
+                  <FileText className="w-5 h-5 text-emerald-600" />
+                </div>
+                <div>
+                  <h4 className="font-medium text-gray-800">项目间调剂</h4>
+                  <p className="text-sm text-gray-500">在不同项目之间调剂预算，支持跨项目资源灵活调配</p>
                 </div>
               </div>
               <div className="flex items-start gap-3">
@@ -547,7 +710,7 @@ const BudgetTransfer: React.FC = () => {
                     <div className="p-3 bg-green-50 rounded-lg border border-green-200">
                       <div className="text-xs text-green-600 mb-1">可用余额</div>
                       <div className="text-lg font-bold font-mono text-green-700">
-                        {formatCurrency(mockAvailableBalance('department', formFromDimensionId))}
+                        {formatCurrency(fromBalance)}
                       </div>
                     </div>
                   )}
@@ -569,14 +732,6 @@ const BudgetTransfer: React.FC = () => {
                       ))}
                     </Select>
                   </Form.Item>
-                  {formToDimensionId && (
-                    <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
-                      <div className="text-xs text-blue-600 mb-1">当前余额</div>
-                      <div className="text-lg font-bold font-mono text-blue-700">
-                        {formatCurrency(mockAvailableBalance('department', formToDimensionId))}
-                      </div>
-                    </div>
-                  )}
                 </Col>
               </Row>
             )}
@@ -604,7 +759,7 @@ const BudgetTransfer: React.FC = () => {
                     <div className="p-3 bg-green-50 rounded-lg border border-green-200">
                       <div className="text-xs text-green-600 mb-1">可用余额</div>
                       <div className="text-lg font-bold font-mono text-green-700">
-                        {formatCurrency(mockAvailableBalance('category', formFromDimensionId))}
+                        {formatCurrency(fromBalance)}
                       </div>
                     </div>
                   )}
@@ -626,14 +781,55 @@ const BudgetTransfer: React.FC = () => {
                       ))}
                     </Select>
                   </Form.Item>
-                  {formToDimensionId && (
-                    <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
-                      <div className="text-xs text-blue-600 mb-1">当前余额</div>
-                      <div className="text-lg font-bold font-mono text-blue-700">
-                        {formatCurrency(mockAvailableBalance('category', formToDimensionId))}
+                </Col>
+              </Row>
+            )}
+
+            {formTransferType === 'project' && (
+              <Row gutter={24}>
+                <Col span={12}>
+                  <Form.Item
+                    name="fromDimensionId"
+                    label="调出项目"
+                    rules={[{ required: true, message: '请选择调出项目' }]}
+                  >
+                    <Select
+                      size="large"
+                      placeholder="请选择调出项目"
+                      showSearch
+                      optionFilterProp="children"
+                    >
+                      {projects.map(proj => (
+                        <Option key={proj.id} value={proj.id}>{proj.name} ({proj.code})</Option>
+                      ))}
+                    </Select>
+                  </Form.Item>
+                  {formFromDimensionId && (
+                    <div className="p-3 bg-green-50 rounded-lg border border-green-200">
+                      <div className="text-xs text-green-600 mb-1">可用余额</div>
+                      <div className="text-lg font-bold font-mono text-green-700">
+                        {formatCurrency(fromBalance)}
                       </div>
                     </div>
                   )}
+                </Col>
+                <Col span={12}>
+                  <Form.Item
+                    name="toDimensionId"
+                    label="调入项目"
+                    rules={[{ required: true, message: '请选择调入项目' }]}
+                  >
+                    <Select
+                      size="large"
+                      placeholder="请选择调入项目"
+                      showSearch
+                      optionFilterProp="children"
+                    >
+                      {projects.map(proj => (
+                        <Option key={proj.id} value={proj.id}>{proj.name} ({proj.code})</Option>
+                      ))}
+                    </Select>
+                  </Form.Item>
                 </Col>
               </Row>
             )}
@@ -656,7 +852,7 @@ const BudgetTransfer: React.FC = () => {
                     <div className="p-3 bg-green-50 rounded-lg border border-green-200">
                       <div className="text-xs text-green-600 mb-1">可用余额</div>
                       <div className="text-lg font-bold font-mono text-green-700">
-                        {formatCurrency(mockAvailableBalance('quarter_advance', formFromDimensionId))}
+                        {formatCurrency(fromBalance)}
                       </div>
                     </div>
                   )}
@@ -673,14 +869,6 @@ const BudgetTransfer: React.FC = () => {
                       options={QUARTER_OPTIONS}
                     />
                   </Form.Item>
-                  {formToDimensionId && (
-                    <div className="p-3 bg-blue-50 rounded-lg border border-blue-200">
-                      <div className="text-xs text-blue-600 mb-1">当前余额</div>
-                      <div className="text-lg font-bold font-mono text-blue-700">
-                        {formatCurrency(mockAvailableBalance('quarter_advance', formToDimensionId))}
-                      </div>
-                    </div>
-                  )}
                 </Col>
               </Row>
             )}
@@ -740,14 +928,18 @@ const BudgetTransfer: React.FC = () => {
               ? departments.find(d => d.id === formFromDimensionId)?.name
               : formTransferType === 'category'
                 ? categories.find(c => c.id === formFromDimensionId)?.name
-                : formFromDimensionId)
+                : formTransferType === 'project'
+                  ? projects.find(p => p.id === formFromDimensionId)?.name
+                  : formFromDimensionId)
           : '-';
         const toName = formToDimensionId
           ? (formTransferType === 'department'
               ? departments.find(d => d.id === formToDimensionId)?.name
               : formTransferType === 'category'
                 ? categories.find(c => c.id === formToDimensionId)?.name
-                : formToDimensionId)
+                : formTransferType === 'project'
+                  ? projects.find(p => p.id === formToDimensionId)?.name
+                  : formToDimensionId)
           : '-';
 
         return (
@@ -782,13 +974,13 @@ const BudgetTransfer: React.FC = () => {
                 <Card size="small" className="bg-gradient-to-br from-green-50 to-emerald-50 border-green-200">
                   <div className="text-xs text-green-600 font-medium mb-1">调出维度</div>
                   <div className="text-sm text-gray-500 mb-1">
-                    {values.transferType === 'department' ? '部门' : values.transferType === 'category' ? '费用类别' : '季度'}
+                    {values.transferType === 'department' ? '部门' : values.transferType === 'category' ? '费用类别' : values.transferType === 'project' ? '项目' : '季度'}
                   </div>
                   <div className="text-lg font-bold text-gray-800">{fromName}</div>
                   <div className="mt-3 pt-3 border-t border-green-200">
                     <div className="text-xs text-gray-500">可用余额</div>
                     <div className="font-mono text-green-700 font-semibold">
-                      {formatCurrency(mockAvailableBalance(values.transferType || 'department', formFromDimensionId))}
+                      {formatCurrency(fromBalance)}
                     </div>
                   </div>
                 </Card>
@@ -797,13 +989,13 @@ const BudgetTransfer: React.FC = () => {
                 <Card size="small" className="bg-gradient-to-br from-blue-50 to-indigo-50 border-blue-200">
                   <div className="text-xs text-blue-600 font-medium mb-1">调入维度</div>
                   <div className="text-sm text-gray-500 mb-1">
-                    {values.transferType === 'department' ? '部门' : values.transferType === 'category' ? '费用类别' : '季度'}
+                    {values.transferType === 'department' ? '部门' : values.transferType === 'category' ? '费用类别' : values.transferType === 'project' ? '项目' : '季度'}
                   </div>
                   <div className="text-lg font-bold text-gray-800">{toName}</div>
                   <div className="mt-3 pt-3 border-t border-blue-200">
                     <div className="text-xs text-gray-500">调剂后余额</div>
                     <div className="font-mono text-blue-700 font-semibold">
-                      {formatCurrency(mockAvailableBalance(values.transferType || 'department', formToDimensionId) + (values.fromAmount || 0))}
+                      {formatCurrency((values.fromAmount || 0))}
                     </div>
                   </div>
                 </Card>
@@ -1170,6 +1362,26 @@ const BudgetTransfer: React.FC = () => {
                 }))}
               />
             </Card>
+
+            {['submitted', 'approving'].includes(selectedRequest.status) && user?.role === 'finance' && (
+              <div className="flex justify-end gap-3 pt-4 border-t border-gray-100">
+                <Button
+                  danger
+                  icon={<X className="w-4 h-4" />}
+                  onClick={() => handleReject(selectedRequest)}
+                >
+                  驳回申请
+                </Button>
+                <Button
+                  type="primary"
+                  icon={<Check className="w-4 h-4" />}
+                  onClick={() => handleApprove(selectedRequest)}
+                  style={{ background: '#10b981', borderColor: '#10b981' }}
+                >
+                  审批通过
+                </Button>
+              </div>
+            )}
           </div>
         )}
       </Drawer>

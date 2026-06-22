@@ -38,6 +38,20 @@ export interface Department {
   updatedAt: string;
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  code: string;
+  departmentId: string;
+  managerId?: string;
+  status: 'active' | 'completed' | 'suspended';
+  startDate?: string;
+  endDate?: string;
+  description?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface ExpenseCategory {
   id: string;
   name: string;

@@ -15,10 +15,15 @@ import {
   Empty,
   Tooltip,
   Space,
+  Dropdown,
 } from 'antd';
+import type { MenuProps } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { Dayjs } from 'dayjs';
 import ReactECharts from 'echarts-for-react';
+import * as XLSX from 'xlsx';
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
 import {
   Wallet,
   TrendingUp,
@@ -837,7 +842,7 @@ const Statistics: React.FC = () => {
     }
   };
 
-  const handleExport = async () => {
+  const handleExportExcel = async () => {
     setExportLoading(true);
     setExportProgress(0);
 
@@ -852,51 +857,48 @@ const Statistics: React.FC = () => {
         });
       }, 100);
 
-      await new Promise(resolve => setTimeout(resolve, 1000));
+      await new Promise(resolve => setTimeout(resolve, 500));
 
-      const headers = [
-        '报销单号',
-        '申请人',
-        '所属部门',
-        '费用类别',
-        '报销金额',
-        '报销日期',
-        '状态',
-        '描述',
+      const data = expenseReports.map(r => ({
+        '报销单号': r.reportNo,
+        '申请人': r.applicantName || '-',
+        '所属部门': r.departmentName || '-',
+        '费用大类': r.categoryName || '-',
+        '报销金额': r.totalAmount,
+        '报销日期': formatDate(r.expenseDate),
+        '状态': EXPENSE_STATUS_LABELS[r.status],
+        '项目': r.projectId ? (r as any).projectName || '-' : '-',
+        '描述': r.description || '-',
+        '提交时间': formatDateTime(r.submittedAt),
+        '付款时间': formatDateTime(r.paidAt),
+      }));
+
+      const ws = XLSX.utils.json_to_sheet(data);
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, '费用明细');
+
+      ws['!cols'] = [
+        { wch: 18 },
+        { wch: 12 },
+        { wch: 15 },
+        { wch: 15 },
+        { wch: 12 },
+        { wch: 12 },
+        { wch: 10 },
+        { wch: 15 },
+        { wch: 30 },
+        { wch: 20 },
+        { wch: 20 },
       ];
 
-      const rows = expenseReports.map(r => [
-        r.reportNo,
-        r.applicantName || '-',
-        r.departmentName || '-',
-        r.categoryName || '-',
-        r.totalAmount.toFixed(2),
-        formatDate(r.expenseDate),
-        EXPENSE_STATUS_LABELS[r.status],
-        r.description.replace(/,/g, '，'),
-      ]);
-
-      const csvContent = [
-        headers.join(','),
-        ...rows.map(row => row.join(',')),
-      ].join('\n');
-
-      const BOM = '\uFEFF';
-      const blob = new Blob([BOM + csvContent], { type: 'text/csv;charset=utf-8;' });
-      const link = document.createElement('a');
-      link.href = URL.createObjectURL(blob);
-      
       const dateStr = dateRange?.[0] && dateRange?.[1] 
         ? `${dateRange[0].format('YYYYMMDD')}-${dateRange[1].format('YYYYMMDD')}`
         : formatDate(new Date().toISOString());
-      
-      link.download = `费用统计明细_${dateStr}.csv`;
-      
+
       setExportProgress(100);
       await new Promise(resolve => setTimeout(resolve, 300));
-      
-      link.click();
-      URL.revokeObjectURL(link.href);
+
+      XLSX.writeFile(wb, `费用统计明细_${dateStr}.xlsx`);
       clearInterval(progressInterval);
       message.success('导出成功');
     } catch (error) {
@@ -909,6 +911,136 @@ const Statistics: React.FC = () => {
       }, 500);
     }
   };
+
+  const handleExportPDF = async () => {
+    setExportLoading(true);
+    setExportProgress(0);
+
+    try {
+      const progressInterval = setInterval(() => {
+        setExportProgress(prev => {
+          if (prev >= 90) {
+            clearInterval(progressInterval);
+            return prev;
+          }
+          return prev + 10;
+        });
+      }, 100);
+
+      await new Promise(resolve => setTimeout(resolve, 500));
+
+      const doc = new jsPDF({
+        orientation: 'landscape',
+        unit: 'mm',
+        format: 'a4',
+      });
+
+      doc.setFontSize(18);
+      doc.setFont('helvetica', 'bold');
+      doc.text('预算执行报告', 140, 15, { align: 'center' });
+
+      const now = dayjs();
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'normal');
+      doc.text(`生成时间: ${formatDateTime(new Date().toISOString())}`, 14, 22);
+      doc.text(`报告年度: ${now.year()}年`, 14, 28);
+
+      const totalBudget = departmentExpenseData.reduce((sum, d) => sum + d.budgetAmount, 0);
+      const totalUsed = departmentExpenseData.reduce((sum, d) => sum + d.usedAmount, 0);
+      const totalRemaining = totalBudget - totalUsed;
+      const overallUsageRate = totalBudget > 0 ? totalUsed / totalBudget : 0;
+
+      doc.setFontSize(12);
+      doc.setFont('helvetica', 'bold');
+      doc.text('预算执行概览', 14, 38);
+
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'normal');
+      const summaryY = 45;
+      doc.text(`总预算金额: ${formatCurrency(totalBudget)}`, 14, summaryY);
+      doc.text(`实际使用: ${formatCurrency(totalUsed)}`, 80, summaryY);
+      doc.text(`预算余额: ${formatCurrency(totalRemaining)}`, 150, summaryY);
+      doc.text(`整体使用率: ${formatPercent(overallUsageRate)}`, 220, summaryY);
+
+      const tableData = departmentExpenseData.map((d, index) => [
+        index + 1,
+        d.departmentName,
+        formatCurrency(d.budgetAmount),
+        formatCurrency(d.usedAmount),
+        formatCurrency(d.remainingAmount),
+        formatPercent(d.usageRate),
+        d.isOverBudget ? '超支' : '正常',
+      ]);
+
+      autoTable(doc, {
+        startY: 55,
+        head: [['序号', '部门名称', '预算金额', '实际使用', '预算余额', '使用率', '状态']],
+        body: tableData,
+        theme: 'grid',
+        styles: {
+          fontSize: 9,
+        },
+        headStyles: {
+          fillColor: [59, 130, 246],
+          textColor: 255,
+          fontSize: 10,
+        },
+        alternateRowStyles: {
+          fillColor: [248, 250, 252],
+        },
+        columnStyles: {
+          0: { cellWidth: 15, halign: 'center' },
+          2: { cellWidth: 35, halign: 'right', font: 'helvetica' },
+          3: { cellWidth: 35, halign: 'right', font: 'helvetica' },
+          4: { cellWidth: 35, halign: 'right', font: 'helvetica' },
+          5: { cellWidth: 25, halign: 'right', font: 'helvetica' },
+          6: { cellWidth: 20, halign: 'center' },
+        },
+      });
+
+      const dateStr = dateRange?.[0] && dateRange?.[1] 
+        ? `${dateRange[0].format('YYYYMMDD')}-${dateRange[1].format('YYYYMMDD')}`
+        : formatDate(new Date().toISOString());
+
+      setExportProgress(100);
+      await new Promise(resolve => setTimeout(resolve, 300));
+
+      doc.save(`预算执行报告_${dateStr}.pdf`);
+      clearInterval(progressInterval);
+      message.success('导出成功');
+    } catch (error) {
+      console.error('Export error:', error);
+      message.error('导出失败');
+    } finally {
+      setTimeout(() => {
+        setExportLoading(false);
+        setExportProgress(0);
+      }, 500);
+    }
+  };
+
+  const exportMenuItems: MenuProps['items'] = [
+    {
+      key: 'excel',
+      label: (
+        <div className="flex items-center gap-2">
+          <span>📊</span>
+          <span>导出费用明细（Excel）</span>
+        </div>
+      ),
+      onClick: handleExportExcel,
+    },
+    {
+      key: 'pdf',
+      label: (
+        <div className="flex items-center gap-2">
+          <span>📄</span>
+          <span>导出预算执行报告（PDF）</span>
+        </div>
+      ),
+      onClick: handleExportPDF,
+    },
+  ];
 
   const handleRefresh = () => {
     loadExpenseReports();
@@ -987,16 +1119,17 @@ const Statistics: React.FC = () => {
           >
             刷新
           </Button>
-          <Button
-            type="primary"
-            icon={exportLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
-            size="large"
-            onClick={handleExport}
-            loading={exportLoading}
-            className="h-10"
-          >
-            {exportLoading ? `导出中 ${exportProgress}%` : '导出数据'}
-          </Button>
+          <Dropdown menu={{ items: exportMenuItems }} placement="bottomRight">
+            <Button
+              type="primary"
+              icon={exportLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4" />}
+              size="large"
+              loading={exportLoading}
+              className="h-10"
+            >
+              {exportLoading ? `导出中 ${exportProgress}%` : '导出数据'}
+            </Button>
+          </Dropdown>
         </div>
       </div>
 

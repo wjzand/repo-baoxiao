@@ -15,6 +15,8 @@ import {
   Space,
   Divider,
   Tag,
+  Progress,
+  Spin,
 } from 'antd';
 import {
   Plus,
@@ -29,15 +31,22 @@ import {
   Briefcase,
   Users,
   MapPin,
+  CloudUpload,
+  File,
+  Image,
+  X,
+  Download,
+  Eye,
 } from 'lucide-react';
 import type { UploadFile, UploadProps } from 'antd/es/upload/interface';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { useAuthStore } from '../../store/authStore';
 import { useExpenseStore } from '../../store/expenseStore';
 import {
   getExpenseCategories,
   getBudgets,
+  getExpenseReportById,
 } from '../../db/operations';
 import { formatCurrency, formatFileSize, generateId } from '../../utils/format';
 import { EXPENSE_CATEGORIES, DEFAULT_SYSTEM_CONFIG, ROUTER_PATHS } from '../../utils/constants';
@@ -70,8 +79,15 @@ interface FormValues {
 const ExpenseApply: React.FC = () => {
   const [form] = Form.useForm<FormValues>();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const editId = searchParams.get('id');
+  const copyId = searchParams.get('copyId');
+  const isEdit = !!editId;
+  const isCopy = !!copyId;
+  const sourceId = editId || copyId;
+
   const { user } = useAuthStore();
-  const { createReport, submitReport } = useExpenseStore();
+  const { createReport, updateReport, submitReport } = useExpenseStore();
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [budgets, setBudgets] = useState<BudgetWithDepartment[]>([]);
   const [fileList, setFileList] = useState<UploadFile[]>([]);
@@ -79,6 +95,7 @@ const ExpenseApply: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [budgetModalVisible, setBudgetModalVisible] = useState(false);
   const [pendingSubmit, setPendingSubmit] = useState(false);
+  const [initialLoading, setInitialLoading] = useState(false);
 
   useEffect(() => {
     const loadData = async () => {
@@ -89,13 +106,57 @@ const ExpenseApply: React.FC = () => {
         ]);
         setCategories(cats);
         setBudgets(budgetData);
+
+        if (sourceId) {
+          setInitialLoading(true);
+          const report = await getExpenseReportById(sourceId);
+          if (report) {
+            const categoryCode = EXPENSE_CATEGORIES.find(
+              (c) => c.name === report.categoryName
+            )?.code || cats.find((c) => c.id === report.categoryId)?.code || '';
+
+            const formItems: ExpenseDetailItem[] = (report.items || []).map((item) => ({
+              key: generateId(),
+              categoryId: item.categoryId,
+              amount: item.amount,
+              remark: item.remark,
+            }));
+
+            form.setFieldsValue({
+              categoryCode,
+              totalAmount: report.totalAmount,
+              expenseDate: dayjs(report.expenseDate),
+              description: report.description,
+              project: report.projectId,
+              items: formItems.length > 0 ? formItems : [],
+              remark: undefined,
+              entertainmentGuests: report.entertainmentGuests,
+              entertainmentHeadcount: report.entertainmentHeadcount,
+              travelOrigin: report.travelOrigin,
+              travelDestination: report.travelDestination,
+            });
+
+            if ((isEdit || isCopy) && report.attachments) {
+              const existingFiles: UploadFile[] = report.attachments.map((att) => ({
+                uid: att.id,
+                name: att.fileName,
+                status: 'done',
+                size: att.fileSize,
+                type: att.fileType,
+              }));
+              setFileList(existingFiles);
+            }
+          }
+          setInitialLoading(false);
+        }
       } catch (error) {
         console.error('Failed to load data:', error);
         message.error('加载数据失败');
+        setInitialLoading(false);
       }
     };
     loadData();
-  }, []);
+  }, [sourceId]);
 
   const selectedCategoryCode = Form.useWatch('categoryCode', form);
   const items = Form.useWatch('items', form);
@@ -178,10 +239,10 @@ const ExpenseApply: React.FC = () => {
     });
   };
 
-  const removeDetailItem = (key: string) => {
+  const removeDetailItem = (index: number) => {
     const currentItems = form.getFieldValue('items') || [];
     form.setFieldsValue({
-      items: currentItems.filter((item: ExpenseDetailItem) => item.key !== key),
+      items: currentItems.filter((_: unknown, i: number) => i !== index),
     });
   };
 
@@ -209,31 +270,55 @@ const ExpenseApply: React.FC = () => {
           remark: item.remark,
         }));
 
-      const result = await createReport(
-        {
-          applicantId: user.id,
-          departmentId: user.departmentId,
-          categoryId: category.id,
-          totalAmount: values.totalAmount || calculatedTotal,
-          description: values.description,
-          expenseDate: values.expenseDate.format('YYYY-MM-DD'),
-          status: 'draft',
-          currentApprovalNode: '',
-          urgent: false,
-          projectId: values.project,
-          entertainmentGuests: values.entertainmentGuests,
-          entertainmentHeadcount: values.entertainmentHeadcount,
-          travelOrigin: values.travelOrigin,
-          travelDestination: values.travelDestination,
-        },
-        reportItems
-      );
-
-      if (result) {
-        message.success('草稿保存成功');
-        navigate(ROUTER_PATHS.EXPENSE_MY);
+      if (isEdit && editId) {
+        const success = await updateReport(
+          editId,
+          {
+            categoryId: category.id,
+            totalAmount: values.totalAmount || calculatedTotal,
+            description: values.description,
+            expenseDate: values.expenseDate.format('YYYY-MM-DD'),
+            projectId: values.project,
+            entertainmentGuests: values.entertainmentGuests,
+            entertainmentHeadcount: values.entertainmentHeadcount,
+            travelOrigin: values.travelOrigin,
+            travelDestination: values.travelDestination,
+          },
+          reportItems
+        );
+        if (success) {
+          message.success('草稿保存成功');
+          navigate(ROUTER_PATHS.EXPENSE_MY);
+        } else {
+          message.error('保存失败，请重试');
+        }
       } else {
-        message.error('保存失败，请重试');
+        const result = await createReport(
+          {
+            applicantId: user.id,
+            departmentId: user.departmentId,
+            categoryId: category.id,
+            totalAmount: values.totalAmount || calculatedTotal,
+            description: values.description,
+            expenseDate: values.expenseDate.format('YYYY-MM-DD'),
+            status: 'draft',
+            currentApprovalNode: '',
+            urgent: false,
+            projectId: values.project,
+            entertainmentGuests: values.entertainmentGuests,
+            entertainmentHeadcount: values.entertainmentHeadcount,
+            travelOrigin: values.travelOrigin,
+            travelDestination: values.travelDestination,
+          },
+          reportItems
+        );
+
+        if (result) {
+          message.success('草稿保存成功');
+          navigate(ROUTER_PATHS.EXPENSE_MY);
+        } else {
+          message.error('保存失败，请重试');
+        }
       }
     } catch (error) {
       console.error('Save draft error:', error);
@@ -290,36 +375,66 @@ const ExpenseApply: React.FC = () => {
           remark: item.remark,
         }));
 
-      const result = await createReport(
-        {
-          applicantId: user.id,
-          departmentId: user.departmentId,
-          categoryId,
-          totalAmount,
-          description: values.description,
-          expenseDate: values.expenseDate.format('YYYY-MM-DD'),
-          status: 'submitted',
-          currentApprovalNode: '',
-          urgent: false,
-          projectId: values.project,
-          entertainmentGuests: values.entertainmentGuests,
-          entertainmentHeadcount: values.entertainmentHeadcount,
-          travelOrigin: values.travelOrigin,
-          travelDestination: values.travelDestination,
-        },
-        reportItems
-      );
-
-      if (result) {
-        const submitSuccess = await submitReport(result.id);
-        if (submitSuccess) {
-          message.success('报销提交成功，已进入审批流程');
-          navigate(ROUTER_PATHS.EXPENSE_MY);
+      if (isEdit && editId) {
+        const success = await updateReport(
+          editId,
+          {
+            categoryId,
+            totalAmount,
+            description: values.description,
+            expenseDate: values.expenseDate.format('YYYY-MM-DD'),
+            status: 'draft',
+            projectId: values.project,
+            entertainmentGuests: values.entertainmentGuests,
+            entertainmentHeadcount: values.entertainmentHeadcount,
+            travelOrigin: values.travelOrigin,
+            travelDestination: values.travelDestination,
+          },
+          reportItems
+        );
+        if (success) {
+          const submitSuccess = await submitReport(editId);
+          if (submitSuccess) {
+            message.success('报销提交成功，已进入审批流程');
+            navigate(ROUTER_PATHS.EXPENSE_MY);
+          } else {
+            message.error('提交审批失败，请重试');
+          }
         } else {
-          message.error('提交审批失败，请重试');
+          message.error('更新报销单失败，请重试');
         }
       } else {
-        message.error('创建报销单失败，请重试');
+        const result = await createReport(
+          {
+            applicantId: user.id,
+            departmentId: user.departmentId,
+            categoryId,
+            totalAmount,
+            description: values.description,
+            expenseDate: values.expenseDate.format('YYYY-MM-DD'),
+            status: 'submitted',
+            currentApprovalNode: '',
+            urgent: false,
+            projectId: values.project,
+            entertainmentGuests: values.entertainmentGuests,
+            entertainmentHeadcount: values.entertainmentHeadcount,
+            travelOrigin: values.travelOrigin,
+            travelDestination: values.travelDestination,
+          },
+          reportItems
+        );
+
+        if (result) {
+          const submitSuccess = await submitReport(result.id);
+          if (submitSuccess) {
+            message.success('报销提交成功，已进入审批流程');
+            navigate(ROUTER_PATHS.EXPENSE_MY);
+          } else {
+            message.error('提交审批失败，请重试');
+          }
+        } else {
+          message.error('创建报销单失败，请重试');
+        }
       }
     } catch (error) {
       console.error('Submit expense error:', error);
@@ -357,9 +472,15 @@ const ExpenseApply: React.FC = () => {
   return (
     <div className="max-w-5xl mx-auto">
       <div className="mb-6">
-        <h1 className="text-2xl font-bold text-gray-800 mb-2">报销申请</h1>
-        <p className="text-gray-500">填写报销信息，提交后进入审批流程</p>
+        <h1 className="text-2xl font-bold text-gray-800 mb-2">
+          {isEdit ? '编辑报销单' : isCopy ? '复制报销单' : '报销申请'}
+        </h1>
+        <p className="text-gray-500">
+          {isEdit ? '修改报销信息后保存或直接提交' : isCopy ? '基于历史报销快速创建新申请' : '填写报销信息，提交后进入审批流程'}
+        </p>
       </div>
+
+      <Spin spinning={initialLoading} tip="加载报销单数据中...">
 
       <Form
         form={form}
@@ -547,18 +668,17 @@ const ExpenseApply: React.FC = () => {
           </div>
 
           <Form.List name="items">
-            {() => {
-              const currentItems = form.getFieldValue('items') || [];
+            {(fields, { add, remove }) => {
               return (
                 <div className="space-y-4">
-                  {currentItems.length === 0 ? (
+                  {fields.length === 0 ? (
                     <div className="text-center py-8 bg-gray-50 rounded-lg border-2 border-dashed border-gray-200">
                       <p className="text-gray-500">暂无费用明细，点击上方按钮添加</p>
                     </div>
                   ) : (
-                    currentItems.map((item: ExpenseDetailItem, index: number) => (
+                    fields.map((field, index) => (
                       <div
-                        key={item.key}
+                        key={field.key}
                         className="flex items-start gap-4 p-4 bg-gray-50 rounded-lg"
                       >
                         <div className="w-8 h-8 bg-blue-100 rounded-full flex items-center justify-center flex-shrink-0">
@@ -569,7 +689,9 @@ const ExpenseApply: React.FC = () => {
                         <div className="flex-1 grid grid-cols-1 md:grid-cols-12 gap-4">
                           <div className="md:col-span-4">
                             <Form.Item
-                              name={['items', index, 'categoryId']}
+                              {...field}
+                              name={[field.name, 'categoryId']}
+                              fieldKey={[field.fieldKey, 'categoryId']}
                               rules={[{ required: true, message: '请选择费用小类' }]}
                               className="mb-0"
                             >
@@ -584,7 +706,9 @@ const ExpenseApply: React.FC = () => {
                           </div>
                           <div className="md:col-span-3">
                             <Form.Item
-                              name={['items', index, 'amount']}
+                              {...field}
+                              name={[field.name, 'amount']}
+                              fieldKey={[field.fieldKey, 'amount']}
                               rules={[
                                 { required: true, message: '请输入金额' },
                                 { validator: validateAmount },
@@ -603,7 +727,9 @@ const ExpenseApply: React.FC = () => {
                           </div>
                           <div className="md:col-span-4">
                             <Form.Item
-                              name={['items', index, 'remark']}
+                              {...field}
+                              name={[field.name, 'remark']}
+                              fieldKey={[field.fieldKey, 'remark']}
                               className="mb-0"
                             >
                               <Input placeholder="备注（可选）" size="large" />
@@ -614,7 +740,7 @@ const ExpenseApply: React.FC = () => {
                               type="text"
                               danger
                               icon={<Trash2 className="w-4 h-4" />}
-                              onClick={() => removeDetailItem(item.key)}
+                              onClick={() => remove(index)}
                               size="large"
                             />
                           </div>
@@ -622,7 +748,7 @@ const ExpenseApply: React.FC = () => {
                       </div>
                     ))
                   )}
-                  {currentItems.length > 0 && (
+                  {fields.length > 0 && (
                     <div className="flex justify-end items-center gap-4 pt-4 border-t border-gray-200">
                       <div className="flex items-center gap-2">
                         <span className="text-gray-600">明细合计：</span>
@@ -643,21 +769,102 @@ const ExpenseApply: React.FC = () => {
             <UploadIcon className="w-5 h-5 text-cyan-500" />
             <h3 className="font-semibold text-gray-800 text-lg">附件上传</h3>
             <span className="text-sm text-gray-500">
-              （支持拖拽上传，单文件不超过 {formatFileSize(DEFAULT_SYSTEM_CONFIG.maxAttachmentSize)}）
+              （支持拖拽上传，单文件不超过 {formatFileSize(DEFAULT_SYSTEM_CONFIG.maxAttachmentSize)}，最多10个文件）
             </span>
           </div>
           <Form.Item name="attachments">
-            <Upload
-              multiple
-              listType="picture-card"
-              fileList={fileList}
-              beforeUpload={beforeUpload}
-              onChange={handleFileChange}
-              accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
-              maxCount={10}
-            >
-              {fileList.length >= 10 ? null : uploadButton}
-            </Upload>
+            <div className="space-y-4">
+              <Upload.Dragger
+                multiple
+                fileList={fileList}
+                beforeUpload={beforeUpload}
+                onChange={handleFileChange}
+                accept="image/*,.pdf,.doc,.docx,.xls,.xlsx"
+                maxCount={10}
+                showUploadList={false}
+                className="mb-4"
+              >
+                <div className="py-8">
+                  <p className="mb-3 flex justify-center">
+                    <CloudUpload className="w-12 h-12 text-blue-400" />
+                  </p>
+                  <p className="text-base font-semibold text-gray-700 mb-1">
+                    将文件拖拽到此处，或点击上传
+                  </p>
+                  <p className="text-sm text-gray-500">
+                    支持图片、PDF、Word、Excel 等格式，单文件不超过 {formatFileSize(DEFAULT_SYSTEM_CONFIG.maxAttachmentSize)}
+                  </p>
+                </div>
+              </Upload.Dragger>
+
+              {fileList.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-sm font-medium text-gray-700">
+                    已上传文件 ({fileList.length}/10)
+                  </div>
+                  <div className="space-y-2">
+                    {fileList.map((file, index) => (
+                      <div
+                        key={file.uid}
+                        className="flex items-center gap-3 p-3 bg-gray-50 rounded-lg border border-gray-200 hover:border-blue-300 transition-colors"
+                      >
+                        <div className="w-10 h-10 rounded-lg bg-blue-50 flex items-center justify-center flex-shrink-0">
+                          {file.type?.startsWith('image/') ? (
+                            <Image className="w-5 h-5 text-blue-500" />
+                          ) : (
+                            <File className="w-5 h-5 text-blue-500" />
+                          )}
+                        </div>
+                        <div className="flex-1 min-w-0">
+                          <div className="text-sm font-medium text-gray-800 truncate">
+                            {file.name}
+                          </div>
+                          <div className="text-xs text-gray-500">
+                            {file.size ? formatFileSize(file.size) : '-'}
+                          </div>
+                        </div>
+                        {file.status === 'uploading' && (
+                          <div className="w-24 flex-shrink-0">
+                            <Progress size="small" percent={file.percent || 0} />
+                          </div>
+                        )}
+                        {file.status === 'done' && (
+                          <Tag color="success" className="flex-shrink-0">上传成功</Tag>
+                        )}
+                        {file.status === 'error' && (
+                          <Tag color="error" className="flex-shrink-0">上传失败</Tag>
+                        )}
+                        <Space size={4} className="flex-shrink-0">
+                          <Button
+                            type="text"
+                            size="small"
+                            icon={<Eye className="w-3 h-3" />}
+                            title="预览"
+                          />
+                          <Button
+                            type="text"
+                            size="small"
+                            icon={<Download className="w-3 h-3" />}
+                            title="下载"
+                          />
+                          <Button
+                            type="text"
+                            size="small"
+                            danger
+                            icon={<X className="w-3 h-3" />}
+                            title="删除"
+                            onClick={() => {
+                              const newFileList = fileList.filter((_, i) => i !== index);
+                              setFileList(newFileList);
+                            }}
+                          />
+                        </Space>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
           </Form.Item>
         </Card>
 
@@ -719,6 +926,7 @@ const ExpenseApply: React.FC = () => {
           </Space>
         </div>
       </Form>
+      </Spin>
 
       <Modal
         title={

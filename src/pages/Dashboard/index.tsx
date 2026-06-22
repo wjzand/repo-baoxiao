@@ -1,10 +1,11 @@
 import { useState, useEffect, useMemo } from 'react';
-import { Row, Col, Card, Progress, List, Tag, Button, Empty, Spin } from 'antd';
+import { Row, Col, Card, Progress, List, Tag, Button, Empty, Spin, Divider, Badge } from 'antd';
 import ReactECharts from 'echarts-for-react';
 import {
   FileText,
   Clock,
   AlertCircle,
+  AlertTriangle,
   Wallet,
   ArrowUpRight,
   ArrowDownRight,
@@ -13,41 +14,51 @@ import {
   CheckSquare,
   PieChart,
   TrendingUp,
+  Repeat,
+  Flame,
+  User as UserIcon,
+  MessageSquare,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import dayjs from 'dayjs';
 import { useAuthStore } from '../../store/authStore';
 import { useAppStore } from '../../store/appStore';
 import { usePermission } from '../../hooks/usePermission';
-import { getExpenseReports, getBudgets, getPendingApprovals } from '../../db/operations';
+import { getExpenseReports, getBudgets, getPendingApprovals, getBudgetTransferRequests, getBudgetVarianceAnalyses } from '../../db/operations';
 import { formatCurrency, formatPercent, getBudgetStatusColor } from '../../utils/format';
-import { EXPENSE_STATUS_COLORS, EXPENSE_STATUS_LABELS, ROUTER_PATHS } from '../../utils/constants';
+import { EXPENSE_STATUS_COLORS, EXPENSE_STATUS_LABELS, ROUTER_PATHS, BUDGET_TRANSFER_STATUS_LABELS, BUDGET_TRANSFER_STATUS_COLORS } from '../../utils/constants';
 import { isOverdue, formatRelativeTime, formatDateTime } from '../../utils/date';
-import type { ExpenseReportWithDetails, BudgetWithDepartment } from '../../types';
+import type { ExpenseReportWithDetails, BudgetWithDepartment, BudgetTransferRequest, BudgetVarianceAnalysis } from '../../types';
 
 const Dashboard: React.FC = () => {
   const { user } = useAuthStore();
   const { systemConfig } = useAppStore();
-  const { canApprove, canViewDepartmentData, canViewAllData } = usePermission();
+  const { canApprove, canViewDepartmentData, canViewAllData, hasRole } = usePermission();
   const navigate = useNavigate();
   const [loading, setLoading] = useState(true);
   const [myReports, setMyReports] = useState<ExpenseReportWithDetails[]>([]);
   const [pendingApprovals, setPendingApprovals] = useState<ExpenseReportWithDetails[]>([]);
   const [budgets, setBudgets] = useState<BudgetWithDepartment[]>([]);
+  const [transferRequests, setTransferRequests] = useState<BudgetTransferRequest[]>([]);
+  const [varianceAnalyses, setVarianceAnalyses] = useState<BudgetVarianceAnalysis[]>([]);
 
   useEffect(() => {
     const loadData = async () => {
       if (!user) return;
       setLoading(true);
       try {
-        const [reports, approvals, budgetData] = await Promise.all([
+        const [reports, approvals, budgetData, transfers, variances] = await Promise.all([
           getExpenseReports({ applicantId: user.id }),
           canApprove ? getPendingApprovals(user.id, user.role, user.departmentId) : Promise.resolve([]),
           canViewDepartmentData ? getBudgets(dayjs().year()) : Promise.resolve([]),
+          canViewDepartmentData ? getBudgetTransferRequests({ status: 'submitted' }) : Promise.resolve([]),
+          canViewDepartmentData ? getBudgetVarianceAnalyses() : Promise.resolve([]),
         ]);
         setMyReports(reports);
         setPendingApprovals(approvals);
         setBudgets(budgetData);
+        setTransferRequests(transfers);
+        setVarianceAnalyses(variances);
       } catch (error) {
         console.error('Failed to load dashboard data:', error);
       } finally {
@@ -98,8 +109,14 @@ const Dashboard: React.FC = () => {
       yearRemaining,
       yearUsed,
       yearBudget,
+      criticalVarianceCount: varianceAnalyses.filter((v) => Math.abs(v.varianceRate) > 0.2).length,
+      warningVarianceCount: varianceAnalyses.filter(
+        (v) => Math.abs(v.varianceRate) > 0.1 && Math.abs(v.varianceRate) <= 0.2
+      ).length,
+      unreadVarianceCount: varianceAnalyses.filter((v) => !v.isRead).length,
+      pendingTransferCount: transferRequests.filter((t) => t.status === 'submitted' || t.status === 'approving').length,
     };
-  }, [myReports, budgets, canViewDepartmentData, user]);
+  }, [myReports, budgets, canViewDepartmentData, user, varianceAnalyses, transferRequests]);
 
   const trendChartOption = useMemo(() => {
     const months: string[] = [];
@@ -337,6 +354,66 @@ const Dashboard: React.FC = () => {
             icon={<TrendingUp className="w-6 h-6" />}
             color="#8b5cf6"
           />
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Badge count={stats.unreadVarianceCount} offset={[-20, 6]}>
+            <Card
+              className="stat-card hover:shadow-lg transition-all duration-300 cursor-pointer"
+              onClick={() => navigate(ROUTER_PATHS.BUDGET_VARIANCE)}
+            >
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="stat-label">预算偏差预警</p>
+                  <p className="stat-value" style={{ color: '#ef4444' }}>
+                    {stats.criticalVarianceCount + stats.warningVarianceCount}
+                    <span className="text-base font-normal ml-2">项</span>
+                  </p>
+                  <div className="flex items-center gap-2 mt-2">
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-red-100 text-red-600">
+                      严重 {stats.criticalVarianceCount}
+                    </span>
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-orange-100 text-orange-600">
+                      警告 {stats.warningVarianceCount}
+                    </span>
+                  </div>
+                </div>
+                <div
+                  className="w-12 h-12 rounded-xl flex items-center justify-center"
+                  style={{ backgroundColor: '#fef2f2', color: '#ef4444' }}
+                >
+                  <AlertTriangle className="w-6 h-6" />
+                </div>
+              </div>
+            </Card>
+          </Badge>
+        </Col>
+        <Col xs={24} sm={12} lg={6}>
+          <Badge count={stats.pendingTransferCount} offset={[-20, 6]}>
+            <Card
+              className="stat-card hover:shadow-lg transition-all duration-300 cursor-pointer"
+              onClick={() => navigate(ROUTER_PATHS.BUDGET_TRANSFER)}
+            >
+              <div className="flex items-start justify-between">
+                <div>
+                  <p className="stat-label">调剂待办审批</p>
+                  <p className="stat-value" style={{ color: '#2563eb' }}>
+                    {stats.pendingTransferCount}
+                    <span className="text-base font-normal ml-2">项</span>
+                  </p>
+                  <div className="flex items-center gap-1 mt-2">
+                    <Repeat className="w-3.5 h-3.5 text-blue-400" />
+                    <span className="text-xs text-gray-500">待处理预算调剂申请</span>
+                  </div>
+                </div>
+                <div
+                  className="w-12 h-12 rounded-xl flex items-center justify-center"
+                  style={{ backgroundColor: '#eff6ff', color: '#2563eb' }}
+                >
+                  <Repeat className="w-6 h-6" />
+                </div>
+              </div>
+            </Card>
+          </Badge>
         </Col>
       </Row>
 

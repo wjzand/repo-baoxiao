@@ -11,6 +11,9 @@ import type {
   Notification,
   SystemConfig,
   ApprovalRule,
+  BudgetTransferRequest,
+  BudgetVarianceAnalysis,
+  BudgetDraft,
 } from '../types';
 import { generateId, generateReportNo } from '../utils/format';
 
@@ -385,6 +388,277 @@ const systemConfig: SystemConfig = {
   budgetCriticalThreshold: 90,
 };
 
+const budgetTransferRequests: BudgetTransferRequest[] = [
+  {
+    id: 'transfer-001',
+    requestNo: 'YT202406001',
+    transferType: 'category',
+    fromDimensionType: 'category',
+    fromDimensionId: 'cat-001',
+    fromDimensionName: '差旅费',
+    toDimensionType: 'category',
+    toDimensionId: 'cat-003',
+    toDimensionName: '招待费',
+    fromAmount: 5000,
+    toAmount: 5000,
+    reason: 'Q2客户拜访活动增加，招待费预算不足，从差旅费结余调剂',
+    expectedBenefit: '保障重要客户接待顺利进行，提升客户满意度',
+    applicantId: 'user-002',
+    applicantName: '李四',
+    status: 'approved',
+    currentApprovalNode: '已完成',
+    approvals: [
+      {
+        id: 'app-001',
+        approverId: 'user-002',
+        approverName: '李四',
+        nodeName: '调出部门经理审批',
+        result: 'approved',
+        opinion: '同意，本季度出差计划减少',
+        createdAt: now.subtract(5, 'day').toISOString(),
+      },
+      {
+        id: 'app-002',
+        approverId: 'user-004',
+        approverName: '赵六',
+        nodeName: '财务审核',
+        result: 'approved',
+        opinion: '审核通过',
+        createdAt: now.subtract(4, 'day').toISOString(),
+      },
+    ],
+    auditLog: [
+      { action: '创建申请', operatorId: 'user-002', operatorName: '李四', timestamp: now.subtract(6, 'day').toISOString() },
+      { action: '提交审批', operatorId: 'user-002', operatorName: '李四', timestamp: now.subtract(6, 'day').toISOString() },
+      { action: '审批通过', operatorId: 'user-002', operatorName: '李四', timestamp: now.subtract(5, 'day').toISOString(), detail: '调出部门经理审批通过' },
+      { action: '审批通过', operatorId: 'user-004', operatorName: '赵六', timestamp: now.subtract(4, 'day').toISOString(), detail: '财务审核通过' },
+      { action: '执行调剂', operatorId: 'system', operatorName: '系统', timestamp: now.subtract(4, 'day').toISOString(), detail: '预算调剂执行完成' },
+    ],
+    createdAt: now.subtract(6, 'day').toISOString(),
+    updatedAt: now.subtract(4, 'day').toISOString(),
+    submittedAt: now.subtract(6, 'day').toISOString(),
+    executedAt: now.subtract(4, 'day').toISOString(),
+  },
+  {
+    id: 'transfer-002',
+    requestNo: 'YT202406002',
+    transferType: 'department',
+    fromDimensionType: 'department',
+    fromDimensionId: 'dept-004',
+    fromDimensionName: '人力资源部',
+    toDimensionType: 'department',
+    toDimensionId: 'dept-002',
+    toDimensionName: '市场销售部',
+    fromAmount: 15000,
+    toAmount: 15000,
+    reason: '市场部Q2市场推广活动预算超支，申请从HR培训预算结余调剂',
+    expectedBenefit: '支持新品发布营销活动，预计带来20%销售增长',
+    applicantId: 'user-003',
+    applicantName: '王五',
+    status: 'approving',
+    currentApprovalNode: '调入部门经理审批',
+    approvals: [
+      {
+        id: 'app-003',
+        approverId: 'user-005',
+        approverName: '钱七',
+        nodeName: '调出部门经理审批',
+        result: 'approved',
+        opinion: '同意，本季度培训已完成',
+        createdAt: now.subtract(2, 'day').toISOString(),
+      },
+    ],
+    auditLog: [
+      { action: '创建申请', operatorId: 'user-003', operatorName: '王五', timestamp: now.subtract(3, 'day').toISOString() },
+      { action: '提交审批', operatorId: 'user-003', operatorName: '王五', timestamp: now.subtract(3, 'day').toISOString() },
+      { action: '审批通过', operatorId: 'user-005', operatorName: '钱七', timestamp: now.subtract(2, 'day').toISOString(), detail: '调出部门经理审批通过' },
+    ],
+    createdAt: now.subtract(3, 'day').toISOString(),
+    updatedAt: now.subtract(2, 'day').toISOString(),
+    submittedAt: now.subtract(3, 'day').toISOString(),
+  },
+  {
+    id: 'transfer-003',
+    requestNo: 'YT202406003',
+    transferType: 'quarter_advance',
+    fromDimensionType: 'quarter',
+    fromDimensionId: 'Q3',
+    fromDimensionName: 'Q3',
+    toDimensionType: 'quarter',
+    toDimensionId: 'Q2',
+    toDimensionName: 'Q2',
+    fromAmount: 30000,
+    toAmount: 30000,
+    reason: 'Q2紧急项目启动，提前预借Q3部分预算',
+    applicantId: 'user-002',
+    applicantName: '李四',
+    status: 'submitted',
+    createdAt: now.subtract(1, 'day').toISOString(),
+    updatedAt: now.subtract(1, 'day').toISOString(),
+    submittedAt: now.subtract(1, 'day').toISOString(),
+  },
+];
+
+const budgetVarianceAnalyses: BudgetVarianceAnalysis[] = [
+  {
+    id: 'va-001',
+    dimensionType: 'department',
+    dimensionId: 'dept-002',
+    dimensionName: '市场销售部',
+    analysisDate: now.format('YYYY-MM-DD'),
+    totalBudget: 200000,
+    usedAmount: 135000,
+    remainingAmount: 65000,
+    consumptionRate: 0.675,
+    timeProgressRate: 0.5,
+    varianceRate: 0.35,
+    varianceSources: [
+      { categoryId: 'cat-003', categoryName: '招待费', amount: 45000, percentage: 0.33 },
+      { categoryId: 'cat-001', categoryName: '差旅费', amount: 38000, percentage: 0.28 },
+    ],
+    topSpenders: [
+      { userId: 'user-008', userName: '吴九', amount: 28000 },
+      { userId: 'user-003', userName: '王五', amount: 22000 },
+    ],
+    suggestions: [
+      {
+        type: 'balance',
+        title: '预算调剂方案',
+        description: '建议从人力资源部培训费结余调剂15000元补充招待费预算',
+        expectedImpact: '保障Q2市场推广活动正常开展，预计获得50万订单',
+        riskWarning: '需确保Q3人力培训预算不受严重影响',
+        suggestedAction: {
+          transferFrom: { dimensionType: 'department', dimensionId: 'dept-004', dimensionName: '人力资源部' },
+          transferTo: { dimensionType: 'department', dimensionId: 'dept-002', dimensionName: '市场销售部' },
+          amount: 15000,
+        },
+      },
+      {
+        type: 'cut',
+        title: '削减开支方案',
+        description: '建议减少非必要客户招待，采用线上会议代替线下拜访',
+        expectedImpact: '预计可节省20000元招待费和差旅费',
+        riskWarning: '可能影响重要客户关系，需甄别客户优先级',
+      },
+    ],
+    isRead: false,
+    generatedAt: now.subtract(1, 'hour').toISOString(),
+  },
+  {
+    id: 'va-002',
+    dimensionType: 'department',
+    dimensionId: 'dept-001',
+    dimensionName: '技术研发部',
+    analysisDate: now.format('YYYY-MM-DD'),
+    totalBudget: 100000,
+    usedAmount: 42000,
+    remainingAmount: 58000,
+    consumptionRate: 0.42,
+    timeProgressRate: 0.5,
+    varianceRate: -0.16,
+    suggestions: [
+      {
+        type: 'expand',
+        title: '加大投入方案',
+        description: '当前预算使用较慢，建议增加技术培训投入提升团队能力',
+        expectedImpact: '预计提升团队开发效率20%',
+      },
+    ],
+    isRead: true,
+    generatedAt: now.subtract(2, 'hour').toISOString(),
+  },
+  {
+    id: 'va-003',
+    dimensionType: 'category',
+    dimensionId: 'cat-003',
+    dimensionName: '招待费',
+    analysisDate: now.format('YYYY-MM-DD'),
+    totalBudget: 80000,
+    usedAmount: 72000,
+    remainingAmount: 8000,
+    consumptionRate: 0.9,
+    timeProgressRate: 0.5,
+    expectedOverrunDate: now.add(15, 'day').format('YYYY-MM-DD'),
+    varianceRate: 0.8,
+    isRead: false,
+    generatedAt: now.subtract(30, 'minute').toISOString(),
+  },
+];
+
+const budgetDrafts: BudgetDraft[] = [
+  {
+    id: 'draft-001',
+    draftNo: 'YA' + (now.year() + 1) + '001',
+    year: now.year() + 1,
+    generationMethod: 'auto',
+    businessGrowthRate: 15,
+    strategicCoefficients: { 'dept-002': 1.3, 'dept-001': 1.1 },
+    newProjects: [
+      { name: '新产品线研发', departmentId: 'dept-001', categoryId: 'cat-006', estimatedAmount: 50000, description: 'AI技术研发项目' },
+      { name: '海外市场拓展', departmentId: 'dept-002', categoryId: 'cat-001', estimatedAmount: 80000, description: '东南亚市场开拓' },
+    ],
+    draftData: [
+      {
+        departmentId: 'dept-001',
+        departmentName: '技术研发部',
+        categoryId: 'cat-001',
+        categoryName: '差旅费',
+        historicalAvg: 25000,
+        trendLine: 28000,
+        suggestedBudget: 30800,
+        adjustMin: 28000,
+        adjustMax: 35000,
+        finalBudget: 30800,
+        q1Amount: 7000, q2Amount: 7700, q3Amount: 8000, q4Amount: 8100,
+      },
+      {
+        departmentId: 'dept-001',
+        departmentName: '技术研发部',
+        categoryId: 'cat-006',
+        categoryName: '培训费',
+        historicalAvg: 15000,
+        trendLine: 18000,
+        suggestedBudget: 73000,
+        adjustMin: 65000,
+        adjustMax: 80000,
+        finalBudget: 73000,
+        q1Amount: 18000, q2Amount: 18250, q3Amount: 18250, q4Amount: 18500,
+      },
+      {
+        departmentId: 'dept-002',
+        departmentName: '市场销售部',
+        categoryId: 'cat-001',
+        categoryName: '差旅费',
+        historicalAvg: 35000,
+        trendLine: 40000,
+        suggestedBudget: 140400,
+        adjustMin: 126000,
+        adjustMax: 155000,
+        finalBudget: 140400,
+        q1Amount: 32000, q2Amount: 35100, q3Amount: 36500, q4Amount: 36800,
+      },
+      {
+        departmentId: 'dept-002',
+        departmentName: '市场销售部',
+        categoryId: 'cat-003',
+        categoryName: '招待费',
+        historicalAvg: 30000,
+        trendLine: 35000,
+        suggestedBudget: 52650,
+        adjustMin: 47000,
+        adjustMax: 58000,
+        finalBudget: 52650,
+        q1Amount: 12000, q2Amount: 13150, q3Amount: 13750, q4Amount: 13750,
+      },
+    ],
+    approvalStatus: 'draft',
+    createdById: 'user-006',
+    createdByName: '孙八',
+    createdAt: now.subtract(3, 'day').toISOString(),
+    updatedAt: now.subtract(1, 'day').toISOString(),
+  },
+];
+
 export const seedDatabase = async (): Promise<void> => {
   const count = await db.users.count();
   if (count > 0) {
@@ -402,6 +676,10 @@ export const seedDatabase = async (): Promise<void> => {
     db.notifications,
     db.approvalRules,
     db.systemConfig,
+    db.budgetTransferRequests,
+    db.budgetVarianceAnalyses,
+    db.budgetDrafts,
+    db.budgetConsumptionDetails,
   ], async () => {
     await db.departments.bulkAdd(departments);
     await db.users.bulkAdd(users);
@@ -413,6 +691,9 @@ export const seedDatabase = async (): Promise<void> => {
     await db.notifications.bulkAdd(notifications);
     await db.approvalRules.bulkAdd(approvalRules);
     await db.systemConfig.add(systemConfig);
+    await db.budgetTransferRequests.bulkAdd(budgetTransferRequests);
+    await db.budgetVarianceAnalyses.bulkAdd(budgetVarianceAnalyses);
+    await db.budgetDrafts.bulkAdd(budgetDrafts);
   });
 };
 

@@ -12,6 +12,10 @@ import type {
   Notification,
   ApprovalRule,
   SystemConfig,
+  BudgetTransferRequest,
+  BudgetVarianceAnalysis,
+  BudgetDraft,
+  BudgetConsumptionDetail,
 } from '../types';
 
 export class AppDB extends Dexie {
@@ -27,10 +31,14 @@ export class AppDB extends Dexie {
   notifications!: Table<Notification, string>;
   approvalRules!: Table<ApprovalRule, string>;
   systemConfig!: Table<SystemConfig, string>;
+  budgetTransferRequests!: Table<BudgetTransferRequest, string>;
+  budgetVarianceAnalyses!: Table<BudgetVarianceAnalysis, string>;
+  budgetDrafts!: Table<BudgetDraft, string>;
+  budgetConsumptionDetails!: Table<BudgetConsumptionDetail, string>;
 
   constructor() {
     super('ExpenseManagementDB');
-    this.version(1).stores({
+    this.version(2).stores({
       users: 'id, email, role, departmentId, status',
       departments: 'id, name, parentId, status',
       expenseCategories: 'id, code, parentId, status',
@@ -43,6 +51,10 @@ export class AppDB extends Dexie {
       notifications: 'id, userId, read, createdAt, type',
       approvalRules: 'id, departmentId, categoryId, minAmount, maxAmount',
       systemConfig: 'id',
+      budgetTransferRequests: 'id, requestNo, transferType, fromDimensionType, fromDimensionId, toDimensionType, toDimensionId, status, applicantId, createdAt, submittedAt',
+      budgetVarianceAnalyses: 'id, dimensionType, dimensionId, analysisDate, generatedAt',
+      budgetDrafts: 'id, draftNo, year, approvalStatus, createdById, createdAt',
+      budgetConsumptionDetails: 'id, budgetId, reportId, transferRequestId, type, createdAt',
     });
   }
 }

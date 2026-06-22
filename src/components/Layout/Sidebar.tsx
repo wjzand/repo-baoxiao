@@ -29,7 +29,7 @@ const Sidebar: React.FC = () => {
   const { sidebarCollapsed, toggleSidebar } = useAppStore();
   const { sidebarMenu } = usePermission();
   const location = useLocation();
-  const [expandedMenus, setExpandedMenus] = useState<string[]>(['/settings']);
+  const [expandedMenus, setExpandedMenus] = useState<string[]>(['/settings', '/budget']);
 
   const toggleMenu = (key: string) => {
     setExpandedMenus(prev =>
@@ -41,6 +41,43 @@ const Sidebar: React.FC = () => {
     const Icon = iconMap[iconName] || FileText;
     return <Icon className="sidebar-icon" />;
   };
+
+  const renderBudgetSubmenu = () => (
+    <div className="ml-4 pl-4 border-l border-slate-700">
+      <NavLink
+        to="/budget/overview"
+        className={`sidebar-item text-sm ${
+          location.pathname === '/budget/overview' ? 'active' : ''
+        }`}
+      >
+        <span>预算总览</span>
+      </NavLink>
+      <NavLink
+        to="/budget/transfer"
+        className={`sidebar-item text-sm ${
+          location.pathname === '/budget/transfer' ? 'active' : ''
+        }`}
+      >
+        <span>预算调剂申请</span>
+      </NavLink>
+      <NavLink
+        to="/budget/variance"
+        className={`sidebar-item text-sm ${
+          location.pathname === '/budget/variance' ? 'active' : ''
+        }`}
+      >
+        <span>预算偏差分析</span>
+      </NavLink>
+      <NavLink
+        to="/budget/draft"
+        className={`sidebar-item text-sm ${
+          location.pathname === '/budget/draft' ? 'active' : ''
+        }`}
+      >
+        <span>预算草案管理</span>
+      </NavLink>
+    </div>
+  );
 
   return (
     <aside
@@ -73,8 +110,8 @@ const Sidebar: React.FC = () => {
       <nav className="flex-1 py-4 overflow-y-auto">
         {sidebarMenu.map((item) => {
           const isActive = location.pathname === item.key || 
-            (item.key !== '/settings' && location.pathname.startsWith(item.key));
-          const hasChildren = item.key === '/settings';
+            (location.pathname.startsWith(item.key) && item.key.length > 2);
+          const hasChildren = item.key === '/settings' || item.key === '/budget';
           const isExpanded = expandedMenus.includes(item.key);
 
           return (
@@ -84,7 +121,12 @@ const Sidebar: React.FC = () => {
                 className={`sidebar-item ${isActive ? 'active' : ''} ${
                   sidebarCollapsed ? 'justify-center' : ''
                 }`}
-                onClick={() => hasChildren && toggleMenu(item.key)}
+                onClick={(e) => {
+                  if (hasChildren) {
+                    e.preventDefault();
+                    toggleMenu(item.key);
+                  }
+                }}
               >
                 {getIcon(item.icon)}
                 {!sidebarCollapsed && (
@@ -99,7 +141,7 @@ const Sidebar: React.FC = () => {
                 )}
               </NavLink>
 
-              {hasChildren && !sidebarCollapsed && isExpanded && (
+              {hasChildren && !sidebarCollapsed && isExpanded && item.key === '/settings' && (
                 <div className="ml-4 pl-4 border-l border-slate-700">
                   <NavLink
                     to="/settings/basic"
@@ -144,6 +186,10 @@ const Sidebar: React.FC = () => {
                     <span>用户管理</span>
                   </NavLink>
                 </div>
+              )}
+
+              {hasChildren && !sidebarCollapsed && isExpanded && item.key === '/budget' && (
+                renderBudgetSubmenu()
               )}
             </div>
           );

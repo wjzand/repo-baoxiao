@@ -87,6 +87,10 @@ export const ROUTER_PATHS = {
   EXPENSE_MY: '/expense/my',
   APPROVAL: '/approval',
   BUDGET: '/budget',
+  BUDGET_OVERVIEW: '/budget/overview',
+  BUDGET_TRANSFER: '/budget/transfer',
+  BUDGET_VARIANCE: '/budget/variance',
+  BUDGET_DRAFT: '/budget/draft',
   STATISTICS: '/statistics',
   SETTINGS: '/settings',
   SETTINGS_CATEGORIES: '/settings/categories',
@@ -95,6 +99,66 @@ export const ROUTER_PATHS = {
   SETTINGS_USERS: '/settings/users',
   SETTINGS_BASIC: '/settings/basic',
 } as const;
+
+export const BUDGET_TRANSFER_TYPE_LABELS: Record<string, string> = {
+  department: '部门间调剂',
+  category: '费用类别间调剂',
+  project: '项目间调剂',
+  quarter_advance: '季度间预借',
+};
+
+export const BUDGET_DIMENSION_TYPE_LABELS: Record<string, string> = {
+  department: '部门',
+  category: '费用类别',
+  project: '项目',
+  quarter: '季度',
+};
+
+export const BUDGET_TRANSFER_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿',
+  submitted: '已提交',
+  approving: '审批中',
+  approved: '已通过',
+  rejected: '已驳回',
+  revoked: '已撤销',
+};
+
+export const BUDGET_TRANSFER_STATUS_COLORS: Record<string, string> = {
+  draft: 'default',
+  submitted: 'processing',
+  approving: 'processing',
+  approved: 'success',
+  rejected: 'error',
+  revoked: 'warning',
+};
+
+export const BUDGET_DRAFT_STATUS_LABELS: Record<string, string> = {
+  draft: '草稿',
+  submitted: '已提交',
+  approving: '审批中',
+  approved: '已通过',
+  rejected: '已驳回',
+};
+
+export const BUDGET_DRAFT_STATUS_COLORS: Record<string, string> = {
+  draft: 'default',
+  submitted: 'processing',
+  approving: 'processing',
+  approved: 'success',
+  rejected: 'error',
+};
+
+export const VARIANCE_SUGGESTION_TYPE_LABELS: Record<string, string> = {
+  cut: '削减方案',
+  balance: '平衡方案',
+  expand: '扩张方案',
+};
+
+export const VARIANCE_SUGGESTION_TYPE_COLORS: Record<string, string> = {
+  cut: 'red',
+  balance: 'blue',
+  expand: 'green',
+};
 
 export const DEFAULT_SYSTEM_CONFIG = {
   companyName: '费用报销管理系统',

@@ -1,5 +1,5 @@
 import { lazy, Suspense } from 'react';
-import { createBrowserRouter, Navigate } from 'react-router-dom';
+import { createBrowserRouter, Navigate, Outlet } from 'react-router-dom';
 import { Spin } from 'antd';
 import Layout from '../components/Layout';
 import Login from '../pages/Login';
@@ -15,10 +15,15 @@ import ApprovalRules from '../pages/Settings/ApprovalRules';
 import Departments from '../pages/Settings/Departments';
 import Users from '../pages/Settings/Users';
 import BasicConfig from '../pages/Settings/BasicConfig';
+import BudgetTransfer from '../pages/Budget/Transfer';
+import BudgetVariance from '../pages/Budget/Variance';
+import BudgetDraft from '../pages/Budget/Draft';
 import { useAuthStore } from '../store/authStore';
 import { ROUTER_PATHS } from '../utils/constants';
 import { hasPermission } from '../utils/auth';
 import type { UserRole } from '../types';
+
+const BudgetLayout: React.FC = () => <Outlet />;
 
 const Loading = () => (
   <div className="flex items-center justify-center h-64">
@@ -108,9 +113,31 @@ export const router = createBrowserRouter([
         path: ROUTER_PATHS.BUDGET,
         element: (
           <RouteGuard allowedRoles={['manager', 'finance', 'admin']}>
-            <Budget />
+            <BudgetLayout />
           </RouteGuard>
         ),
+        children: [
+          {
+            index: true,
+            element: <Navigate to={ROUTER_PATHS.BUDGET_OVERVIEW} replace />,
+          },
+          {
+            path: 'overview',
+            element: <Budget />,
+          },
+          {
+            path: 'transfer',
+            element: <BudgetTransfer />,
+          },
+          {
+            path: 'variance',
+            element: <BudgetVariance />,
+          },
+          {
+            path: 'draft',
+            element: <BudgetDraft />,
+          },
+        ],
       },
       {
         path: ROUTER_PATHS.STATISTICS,

@@ -13,6 +13,9 @@ import type {
   ExpenseCategory,
   SystemConfig,
   ApprovalRule,
+  BudgetTransferRequest,
+  BudgetVarianceAnalysis,
+  BudgetDraft,
 } from '../types';
 import { generateId } from '../utils/format';
 import { getApprovalChain } from '../utils/auth';
@@ -664,4 +667,335 @@ export const deleteUser = async (id: string): Promise<void> => {
 export const resetUserPassword = async (id: string, newPassword: string): Promise<void> => {
   const now = new Date().toISOString();
   await db.users.update(id, { password: newPassword, updatedAt: now });
+};
+
+export const generateTransferNo = (): string => {
+  const now = new Date();
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  const random = Math.floor(Math.random() * 9000 + 1000);
+  return `YT${y}${m}${random}`;
+};
+
+export const generateDraftNo = (year: number): string => {
+  const random = Math.floor(Math.random() * 900 + 100);
+  return `YA${year}${random}`;
+};
+
+export const getBudgetTransferRequests = async (filters?: {
+  applicantId?: string;
+  status?: string;
+  transferType?: string;
+}): Promise<BudgetTransferRequest[]> => {
+  let reqs = await db.budgetTransferRequests.orderBy('createdAt').reverse().toArray();
+  if (filters?.applicantId) {
+    reqs = reqs.filter(r => r.applicantId === filters.applicantId);
+  }
+  if (filters?.status) {
+    reqs = reqs.filter(r => r.status === filters.status);
+  }
+  if (filters?.transferType) {
+    reqs = reqs.filter(r => r.transferType === filters.transferType);
+  }
+  return reqs;
+};
+
+export const getBudgetTransferRequestById = async (id: string): Promise<BudgetTransferRequest | undefined> => {
+  return db.budgetTransferRequests.get(id);
+};
+
+export const createBudgetTransferRequest = async (
+  data: Omit<BudgetTransferRequest, 'id' | 'requestNo' | 'createdAt' | 'updatedAt' | 'status'>
+): Promise<BudgetTransferRequest> => {
+  const now = new Date().toISOString();
+  const request: BudgetTransferRequest = {
+    id: generateId(),
+    requestNo: generateTransferNo(),
+    status: 'draft',
+    createdAt: now,
+    updatedAt: now,
+    auditLog: [
+      { action: '创建申请', operatorId: data.applicantId, timestamp: now },
+    ],
+    ...data,
+  };
+  await db.budgetTransferRequests.add(request);
+  return request;
+};
+
+export const updateBudgetTransferRequest = async (
+  id: string,
+  updates: Partial<BudgetTransferRequest>,
+  operatorId: string
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const existing = await db.budgetTransferRequests.get(id);
+  if (!existing) return;
+  const auditLog = existing.auditLog || [];
+  await db.budgetTransferRequests.update(id, {
+    ...updates,
+    updatedAt: now,
+    auditLog: [...auditLog, { action: '修改申请', operatorId, timestamp: now }],
+  });
+};
+
+export const submitBudgetTransferRequest = async (
+  id: string,
+  operatorId: string
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const existing = await db.budgetTransferRequests.get(id);
+  if (!existing) return;
+  const auditLog = existing.auditLog || [];
+  await db.budgetTransferRequests.update(id, {
+    status: 'submitted',
+    submittedAt: now,
+    currentApprovalNode: '待分配审批节点',
+    updatedAt: now,
+    auditLog: [...auditLog, { action: '提交审批', operatorId, timestamp: now }],
+  });
+};
+
+export const approveBudgetTransferRequest = async (
+  id: string,
+  approverId: string,
+  nodeName: string,
+  opinion?: string
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const existing = await db.budgetTransferRequests.get(id);
+  if (!existing) return;
+  const approvals = existing.approvals || [];
+  const auditLog = existing.auditLog || [];
+  const newApproval = {
+    id: generateId(),
+    approverId,
+    nodeName,
+    result: 'approved' as const,
+    opinion,
+    createdAt: now,
+  };
+  const isLastApproval = approvals.filter(a => a.result === 'approved').length >= 1;
+  const finalApprovals = [...approvals, newApproval];
+  await db.budgetTransferRequests.update(id, {
+    approvals: finalApprovals,
+    status: isLastApproval ? 'approved' : 'approving',
+    currentApprovalNode: isLastApproval ? '已完成' : '待下一节点审批',
+    executedAt: isLastApproval ? now : undefined,
+    updatedAt: now,
+    auditLog: [...auditLog, { action: '审批通过', operatorId: approverId, timestamp: now, detail: `${nodeName}通过` }],
+  });
+  if (isLastApproval) {
+    await executeBudgetTransfer(id);
+  }
+};
+
+export const rejectBudgetTransferRequest = async (
+  id: string,
+  approverId: string,
+  nodeName: string,
+  opinion: string
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const existing = await db.budgetTransferRequests.get(id);
+  if (!existing) return;
+  const approvals = existing.approvals || [];
+  const auditLog = existing.auditLog || [];
+  await db.budgetTransferRequests.update(id, {
+    approvals: [...approvals, {
+      id: generateId(),
+      approverId,
+      nodeName,
+      result: 'rejected' as const,
+      opinion,
+      createdAt: now,
+    }],
+    status: 'rejected',
+    currentApprovalNode: '已驳回',
+    updatedAt: now,
+    auditLog: [...auditLog, { action: '审批驳回', operatorId: approverId, timestamp: now, detail: `${nodeName}驳回：${opinion}` }],
+  });
+};
+
+export const executeBudgetTransfer = async (id: string): Promise<void> => {
+  const req = await db.budgetTransferRequests.get(id);
+  if (!req) return;
+  if (req.fromDimensionType === 'department' && req.toDimensionType === 'department') {
+    const fromBudget = await db.budgets
+      .where({ departmentId: req.fromDimensionId })
+      .first();
+    const toBudget = await db.budgets
+      .where({ departmentId: req.toDimensionId })
+      .first();
+    if (fromBudget && toBudget) {
+      const now = new Date().toISOString();
+      await db.budgets.update(fromBudget.id, {
+        totalAmount: fromBudget.totalAmount - req.fromAmount,
+        updatedAt: now,
+      });
+      await db.budgets.update(toBudget.id, {
+        totalAmount: toBudget.totalAmount + req.toAmount,
+        updatedAt: now,
+      });
+    }
+  }
+};
+
+export const getBudgetVarianceAnalyses = async (filters?: {
+  dimensionType?: string;
+  dimensionId?: string;
+  varianceRateGte?: number;
+  unreadOnly?: boolean;
+}): Promise<BudgetVarianceAnalysis[]> => {
+  let list = await db.budgetVarianceAnalyses.orderBy('generatedAt').reverse().toArray();
+  if (filters?.dimensionType) {
+    list = list.filter(a => a.dimensionType === filters.dimensionType);
+  }
+  if (filters?.dimensionId) {
+    list = list.filter(a => a.dimensionId === filters.dimensionId);
+  }
+  if (filters?.varianceRateGte !== undefined) {
+    list = list.filter(a => Math.abs(a.varianceRate) >= filters.varianceRateGte!);
+  }
+  if (filters?.unreadOnly) {
+    list = list.filter(a => !a.isRead);
+  }
+  return list;
+};
+
+export const markVarianceAnalysisRead = async (id: string): Promise<void> => {
+  await db.budgetVarianceAnalyses.update(id, { isRead: true });
+};
+
+export const markAllVarianceAnalysesRead = async (): Promise<void> => {
+  const list = await db.budgetVarianceAnalyses.where({ isRead: false }).toArray();
+  for (const item of list) {
+    await db.budgetVarianceAnalyses.update(item.id, { isRead: true });
+  }
+};
+
+export const createBudgetVarianceAnalysis = async (
+  data: Omit<BudgetVarianceAnalysis, 'id' | 'isRead' | 'generatedAt'>
+): Promise<BudgetVarianceAnalysis> => {
+  const now = new Date().toISOString();
+  const analysis: BudgetVarianceAnalysis = {
+    id: generateId(),
+    isRead: false,
+    generatedAt: now,
+    ...data,
+  };
+  await db.budgetVarianceAnalyses.add(analysis);
+  return analysis;
+};
+
+export const getBudgetDrafts = async (filters?: {
+  year?: number;
+  approvalStatus?: string;
+  createdById?: string;
+}): Promise<BudgetDraft[]> => {
+  let list = await db.budgetDrafts.orderBy('createdAt').reverse().toArray();
+  if (filters?.year !== undefined) {
+    list = list.filter(d => d.year === filters.year);
+  }
+  if (filters?.approvalStatus) {
+    list = list.filter(d => d.approvalStatus === filters.approvalStatus);
+  }
+  if (filters?.createdById) {
+    list = list.filter(d => d.createdById === filters.createdById);
+  }
+  return list;
+};
+
+export const getBudgetDraftById = async (id: string): Promise<BudgetDraft | undefined> => {
+  return db.budgetDrafts.get(id);
+};
+
+export const createBudgetDraft = async (
+  data: Omit<BudgetDraft, 'id' | 'draftNo' | 'createdAt' | 'updatedAt' | 'approvalStatus'>
+): Promise<BudgetDraft> => {
+  const now = new Date().toISOString();
+  const draft: BudgetDraft = {
+    id: generateId(),
+    draftNo: generateDraftNo(data.year),
+    approvalStatus: 'draft',
+    createdAt: now,
+    updatedAt: now,
+    approvals: [],
+    ...data,
+  };
+  await db.budgetDrafts.add(draft);
+  return draft;
+};
+
+export const updateBudgetDraft = async (
+  id: string,
+  updates: Partial<BudgetDraft>
+): Promise<void> => {
+  const now = new Date().toISOString();
+  await db.budgetDrafts.update(id, {
+    ...updates,
+    updatedAt: now,
+  });
+};
+
+export const deleteBudgetDraft = async (id: string): Promise<void> => {
+  await db.budgetDrafts.delete(id);
+};
+
+export const submitBudgetDraft = async (id: string): Promise<void> => {
+  const now = new Date().toISOString();
+  await db.budgetDrafts.update(id, {
+    approvalStatus: 'submitted',
+    submittedAt: now,
+    updatedAt: now,
+  });
+};
+
+export const approveBudgetDraft = async (
+  id: string,
+  approverId: string,
+  nodeName: string,
+  opinion?: string
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const existing = await db.budgetDrafts.get(id);
+  if (!existing) return;
+  const approvals = existing.approvals || [];
+  await db.budgetDrafts.update(id, {
+    approvals: [...approvals, {
+      id: generateId(),
+      approverId,
+      nodeName,
+      result: 'approved' as const,
+      opinion,
+      createdAt: now,
+    }],
+    approvalStatus: 'approved',
+    approvedAt: now,
+    updatedAt: now,
+  });
+};
+
+export const rejectBudgetDraft = async (
+  id: string,
+  approverId: string,
+  nodeName: string,
+  opinion: string
+): Promise<void> => {
+  const now = new Date().toISOString();
+  const existing = await db.budgetDrafts.get(id);
+  if (!existing) return;
+  const approvals = existing.approvals || [];
+  await db.budgetDrafts.update(id, {
+    approvals: [...approvals, {
+      id: generateId(),
+      approverId,
+      nodeName,
+      result: 'rejected' as const,
+      opinion,
+      createdAt: now,
+    }],
+    approvalStatus: 'rejected',
+    updatedAt: now,
+  });
 };
